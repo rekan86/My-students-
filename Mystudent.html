@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Student Marks</title>
+<style>
+:root{
+  --bg:#f3f5f1; --surface:#ffffff; --ink:#1d2a24; --muted:#5f6f67;
+  --line:#d5dcd6; --accent:#1f6b4f; --accent-ink:#ffffff; --bad:#b3261e;
+  --pass:#1f6b4f; --warn:#a15c00;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#141a17; --surface:#1d2521; --ink:#e8eee9; --muted:#9aaaa1;
+    --line:#2f3b35; --accent:#5fc59b; --accent-ink:#0f1a15; --bad:#ff8a80;
+    --pass:#5fc59b; --warn:#f0b35a; color-scheme: dark;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;line-height:1.5}
+.wrap{max-width:860px;margin:0 auto;padding:24px 16px 48px}
+h1{font-family:Georgia,"Times New Roman",serif;font-size:2rem;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 24px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+form{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}
+label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}
+input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:6px;
+  background:var(--bg);color:var(--ink);font:inherit}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(--line);
+  background:var(--surface);color:var(--ink);padding:10px 14px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.link{border:none;background:none;color:var(--accent);padding:4px 8px}
+button.danger{color:var(--bad)}
+.error{color:var(--bad);font-size:.9rem;min-height:1.2em;margin:8px 0 0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.stat{padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.stat b{display:block;font-size:1.4rem;font-family:Georgia,serif}
+.stat span{font-size:.85rem;color:var(--muted)}
+.tools{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.tools input{flex:1;min-width:160px}
+.tools select{width:auto}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:480px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
+th{font-size:.85rem;color:var(--muted);font-weight:600}
+td.mark{font-variant-numeric:tabular-nums}
+.grade{font-weight:600}
+.grade.pass{color:var(--pass)} .grade.fail{color:var(--bad)} .grade.mid{color:var(--warn)}
+.empty{text-align:center;color:var(--muted);padding:28px 8px}
+.actions{display:flex;gap:4px;justify-content:flex-end}
+@media (max-width:640px){
+  form{grid-template-columns:1fr 1fr}
+  form .name{grid-column:1/-1}
+  .stats{grid-template-columns:1fr 1fr}
+}
+@media print{
+  body{background:#fff;color:#000}
+  form,.tools,.actions,.stats{display:none}
+  .panel{border:none;padding:0}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Student marks</h1>
+  <p class="sub">Add students, record their marks, and keep them saved in this browser.</p>
+
+  <div class="panel">
+    <form id="form" autocomplete="off">
+      <div class="name">
+        <label for="name">Student name</label>
+        <input id="name" required maxlength="80" placeholder="e.g. Amina Yusuf">
+      </div>
+      <div>
+        <label for="mark">Mark</label>
+        <input id="mark" type="number" min="0" step="0.5" required placeholder="0">
+      </div>
+      <div>
+        <label for="max">Out of</label>
+        <input id="max" type="number" min="1" step="any" value="100" required>
+      </div>
+      <button class="primary" id="submitBtn" type="submit">Add student</button>
+    </form>
+    <p class="error" id="error" role="alert"></p>
+  </div>
+
+  <div class="panel stats" id="stats"></div>
+
+  <div class="panel">
+    <div class="tools">
+      <input id="search" type="search" placeholder="Search by name" aria-label="Search by name">
+      <select id="sort" aria-label="Sort">
+        <option value="added">Order added</option>
+        <option value="name">Name A–Z</option>
+        <option value="high">Highest mark</option>
+        <option value="low">Lowest mark</option>
+      </select>
+      <button id="exportBtn" type="button">Export CSV</button>
+      <button id="printBtn" type="button">Print</button>
+      <button id="clearBtn" type="button" class="danger">Delete all</button>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Name</th><th>Mark</th><th>Percent</th><th>Grade</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const KEY = "student-marks-v1";
+let students = [];
+let editingId = null;
+let confirmClear = false;
+
+const $ = id => document.getElementById(id);
+
+function load(){
+  try{
+    const raw = localStorage.getItem(KEY);
+    students = raw ? JSON.parse(raw) : [];
+    if(!Array.isArray(students)) students = [];
+  }catch(e){ students = []; }
+}
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(students)); }
+  catch(e){ showError("Could not save to this browser. Export a CSV to keep your data."); }
+}
+function showError(msg){ $("error").textContent = msg || ""; }
+
+function pct(s){ return (s.mark / s.max) * 100; }
+function grade(p){
+  if(p >= 90) return ["A","pass"];
+  if(p >= 80) return ["B","pass"];
+  if(p >= 70) return ["C","pass"];
+  if(p >= 60) return ["D","mid"];
+  if(p >= 50) return ["E","mid"];
+  return ["F","fail"];
+}
+function esc(t){
+  return String(t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function fmt(n){ return Number.isInteger(n) ? n : n.toFixed(1); }
+
+function render(){
+  const q = $("search").value.trim().toLowerCase();
+  let list = students.filter(s => s.name.toLowerCase().includes(q));
+  const sort = $("sort").value;
+  if(sort === "name") list.sort((a,b) => a.name.localeCompare(b.name));
+  if(sort === "high") list.sort((a,b) => pct(b) - pct(a));
+  if(sort === "low") list.sort((a,b) => pct(a) - pct(b));
+
+  $("rows").innerHTML = list.length ? list.map(s => {
+    const p = pct(s), [g,cls] = grade(p);
+    return `<tr>
+      <td>${esc(s.name)}</td>
+      <td class="mark">${fmt(s.mark)} / ${fmt(s.max)}</td>
+      <td class="mark">${p.toFixed(1)}%</td>
+      <td class="grade ${cls}">${g}</td>
+      <td><div class="actions">
+        <button class="link" data-edit="${s.id}">Edit</button>
+        <button class="link danger" data-del="${s.id}">Delete</button>
+      </div></td></tr>`;
+  }).join("") : `<tr><td colspan="5" class="empty">${students.length ? "No students match your search." : "No students yet. Add the first one above."}</td></tr>`;
+
+  const n = students.length;
+  const ps = students.map(pct);
+  const avg = n ? ps.reduce((a,b)=>a+b,0)/n : 0;
+  const top = n ? students[ps.indexOf(Math.max(...ps))] : null;
+  const passed = ps.filter(p => p >= 50).length;
+  $("stats").innerHTML = `
+    <div class="stat"><b>${n}</b><span>Students</span></div>
+    <div class="stat"><b>${n ? avg.toFixed(1)+"%" : "–"}</b><span>Class average</span></div>
+    <div class="stat"><b>${top ? esc(top.name) : "–"}</b><span>Top student</span></div>
+    <div class="stat"><b>${n ? passed+" / "+n : "–"}</b><span>Scoring 50% or more</span></div>`;
+}
+
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  const name = $("name").value.trim();
+  const mark = parseFloat($("mark").value);
+  const max = parseFloat($("max").value);
+  if(!name) return showError("Enter the student's name.");
+  if(isNaN(mark) || isNaN(max) || max <= 0) return showError("Enter a valid mark and total.");
+  if(mark < 0 || mark > max) return showError("The mark must be between 0 and " + fmt(max) + ".");
+  showError("");
+
+  if(editingId){
+    const s = students.find(x => x.id === editingId);
+    if(s){ s.name = name; s.mark = mark; s.max = max; }
+    editingId = null;
+    $("submitBtn").textContent = "Add student";
+  } else {
+    students.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), name, mark, max });
+  }
+  save();
+  $("name").value = ""; $("mark").value = "";
+  $("name").focus();
+  render();
+});
+
+$("rows").addEventListener("click", e => {
+  const del = e.target.dataset.del, ed = e.target.dataset.edit;
+  if(del){
+    const s = students.find(x => x.id === del);
+    if(s && e.target.dataset.armed !== "1"){
+      e.target.dataset.armed = "1";
+      e.target.textContent = "Confirm?";
+      setTimeout(() => { if(e.target.isConnected){ e.target.dataset.armed = ""; e.target.textContent = "Delete"; } }, 3000);
+      return;
+    }
+    students = students.filter(x => x.id !== del);
+    if(editingId === del){ editingId = null; $("submitBtn").textContent = "Add student"; }
+    save(); render();
+  }
+  if(ed){
+    const s = students.find(x => x.id === ed);
+    if(!s) return;
+    editingId = s.id;
+    $("name").value = s.name; $("mark").value = s.mark; $("max").value = s.max;
+    $("submitBtn").textContent = "Save changes";
+    $("name").focus();
+    window.scrollTo({top:0,behavior:"smooth"});
+  }
+});
+
+$("search").addEventListener("input", render);
+$("sort").addEventListener("change", render);
+$("printBtn").addEventListener("click", () => window.print());
+
+$("clearBtn").addEventListener("click", e => {
+  if(!students.length) return;
+  if(!confirmClear){
+    confirmClear = true;
+    e.target.textContent = "Click again to confirm";
+    setTimeout(() => { confirmClear = false; e.target.textContent = "Delete all"; }, 3000);
+    return;
+  }
+  confirmClear = false;
+  e.target.textContent = "Delete all";
+  students = []; save(); render();
+});
+
+$("exportBtn").addEventListener("click", () => {
+  if(!students.length) return showError("Add a student before exporting.");
+  const q = v => '"' + String(v).replace(/"/g,'""') + '"';
+  const rows = [["Name","Mark","Out of","Percent","Grade"].join(",")].concat(
+    students.map(s => [q(s.name), s.mark, s.max, pct(s).toFixed(1), grade(pct(s))[0]].join(","))
+  );
+  const blob = new Blob(["\ufeff" + rows.join("\n")], {type:"text/csv;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "student-marks.csv";
+  document.body.appendChild(a); a.click(); a.remove();
+});
+
+load(); render();
+</script>
+</body>
+</html>
